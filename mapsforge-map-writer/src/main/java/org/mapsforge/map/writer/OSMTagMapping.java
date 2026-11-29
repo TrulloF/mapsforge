@@ -219,6 +219,10 @@ public final class OSMTagMapping {
                 byte zoom = attributes.getNamedItem("zoom-appear") == null ? defaultZoomAppear : Byte
                         .parseByte(attributes.getNamedItem("zoom-appear").getTextContent());
 
+                // LoMaps fork: entities with this tag are not written into zoom intervals above zoom-disappear
+                byte zoomDisappear = attributes.getNamedItem("zoom-disappear") == null ? Byte.MAX_VALUE : Byte
+                        .parseByte(attributes.getNamedItem("zoom-disappear").getTextContent());
+
                 boolean renderable = attributes.getNamedItem("renderable") == null ? true : Boolean
                         .parseBoolean(attributes.getNamedItem("renderable").getTextContent());
 
@@ -228,7 +232,7 @@ public final class OSMTagMapping {
                 boolean labelPosition = attributes.getNamedItem("label-position") == null ? false : Boolean
                         .parseBoolean(attributes.getNamedItem("label-position").getTextContent());
 
-                OSMTag osmTag = new OSMTag(this.poiID, key, value, zoom, renderable, forcePolygonLine, labelPosition);
+                OSMTag osmTag = new OSMTag(this.poiID, key, value, zoom, zoomDisappear, renderable, forcePolygonLine, labelPosition);
                 if (!addPoiTag(osmTag, equivalentValues)) {
                     continue;
                 }
@@ -269,6 +273,10 @@ public final class OSMTagMapping {
                 byte zoom = attributes.getNamedItem("zoom-appear") == null ? defaultZoomAppear : Byte
                         .parseByte(attributes.getNamedItem("zoom-appear").getTextContent());
 
+                // LoMaps fork: entities with this tag are not written into zoom intervals above zoom-disappear
+                byte zoomDisappear = attributes.getNamedItem("zoom-disappear") == null ? Byte.MAX_VALUE : Byte
+                        .parseByte(attributes.getNamedItem("zoom-disappear").getTextContent());
+
                 boolean renderable = attributes.getNamedItem("renderable") == null ? true : Boolean
                         .parseBoolean(attributes.getNamedItem("renderable").getTextContent());
 
@@ -278,7 +286,7 @@ public final class OSMTagMapping {
                 boolean labelPosition = attributes.getNamedItem("label-position") == null ? false : Boolean
                         .parseBoolean(attributes.getNamedItem("label-position").getTextContent());
 
-                OSMTag osmTag = new OSMTag(this.wayID, key, value, zoom, renderable, forcePolygonLine, labelPosition);
+                OSMTag osmTag = new OSMTag(this.wayID, key, value, zoom, zoomDisappear, renderable, forcePolygonLine, labelPosition);
                 if (!addWayTag(osmTag, equivalentValues)) {
                     continue;
                 }
@@ -439,7 +447,7 @@ public final class OSMTagMapping {
         assert original != null;
         OSMTag tag = this.stringToPoiTag.get(OSMTag.tagKey(key, value));
         if (tag == null) {
-            tag = new OSMTag(this.poiID, original.getKey(), value, original.getZoomAppear(), original.isRenderable(), original.isForcePolygonLine(), original.isLabelPosition());
+            tag = new OSMTag(this.poiID, original.getKey(), value, original.getZoomAppear(), original.getZoomDisappear(), original.isRenderable(), original.isForcePolygonLine(), original.isLabelPosition());
             if (addPoiTag(tag, null)) {
                 this.poiID++;
             } else {
@@ -517,7 +525,7 @@ public final class OSMTagMapping {
         assert original != null;
         OSMTag tag = this.stringToWayTag.get(OSMTag.tagKey(key, value));
         if (tag == null) {
-            tag = new OSMTag(this.wayID, original.getKey(), value, original.getZoomAppear(), original.isRenderable(), original.isForcePolygonLine(), original.isLabelPosition());
+            tag = new OSMTag(this.wayID, original.getKey(), value, original.getZoomAppear(), original.getZoomDisappear(), original.isRenderable(), original.isForcePolygonLine(), original.isLabelPosition());
             if (addWayTag(tag, null)) {
                 this.wayID++;
             } else {
@@ -579,6 +587,44 @@ public final class OSMTagMapping {
         }
 
         return zoomAppear;
+    }
+
+    /**
+     * LoMaps fork: the lowest zoom-disappear of all tags of a POI (renderable or not), Byte.MAX_VALUE if none sets it.
+     *
+     * @param tagSet the tag set
+     * @return the last zoom level the POI is written for
+     */
+    public byte getZoomDisappearPOI(Set<Short> tagSet) {
+        byte zoomDisappear = Byte.MAX_VALUE;
+        if (tagSet != null) {
+            for (short s : tagSet) {
+                OSMTag tag = this.idToPoiTag.get(Short.valueOf(s));
+                if (tag != null) {
+                    zoomDisappear = (byte) Math.min(zoomDisappear, tag.getZoomDisappear());
+                }
+            }
+        }
+        return zoomDisappear;
+    }
+
+    /**
+     * LoMaps fork: the lowest zoom-disappear of all tags of a way (renderable or not), Byte.MAX_VALUE if none sets it.
+     *
+     * @param tagSet the tag set
+     * @return the last zoom level the way is written for
+     */
+    public byte getZoomDisappearWay(Set<Short> tagSet) {
+        byte zoomDisappear = Byte.MAX_VALUE;
+        if (tagSet != null) {
+            for (short s : tagSet) {
+                OSMTag tag = this.idToWayTag.get(Short.valueOf(s));
+                if (tag != null) {
+                    zoomDisappear = (byte) Math.min(zoomDisappear, tag.getZoomDisappear());
+                }
+            }
+        }
+        return zoomDisappear;
     }
 
     /**

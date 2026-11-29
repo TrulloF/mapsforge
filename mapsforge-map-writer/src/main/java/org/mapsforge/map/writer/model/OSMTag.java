@@ -32,7 +32,8 @@ public class OSMTag {
      */
     public static OSMTag fromOSMTag(OSMTag otherTag, short newID) {
         return new OSMTag(newID, otherTag.getKey(), otherTag.getValue(), otherTag.getZoomAppear(),
-                otherTag.isRenderable(), otherTag.isForcePolygonLine(), otherTag.isLabelPosition());
+                otherTag.getZoomDisappear(), otherTag.isRenderable(), otherTag.isForcePolygonLine(),
+                otherTag.isLabelPosition());
     }
 
     /**
@@ -54,6 +55,8 @@ public class OSMTag {
     private final boolean renderable;
     private final String value;
     private final byte zoomAppear;
+    // LoMaps fork: last zoom level an entity with this tag is written for (Byte.MAX_VALUE = no limit)
+    private final byte zoomDisappear;
 
     /**
      * @param id               the internal id of the tag
@@ -65,11 +68,22 @@ public class OSMTag {
      * @param labelPosition    flag if label position should be computed for polygons with such tag
      */
     public OSMTag(short id, String key, String value, byte zoomAppear, boolean renderable, boolean forcePolygonLine, boolean labelPosition) {
+        this(id, key, value, zoomAppear, Byte.MAX_VALUE, renderable, forcePolygonLine, labelPosition);
+    }
+
+    /**
+     * LoMaps fork: as above, plus the zoom level after which an entity carrying this tag is no longer written.
+     *
+     * @param zoomDisappear the last zoom level of the entity (Byte.MAX_VALUE = no limit)
+     */
+    public OSMTag(short id, String key, String value, byte zoomAppear, byte zoomDisappear, boolean renderable,
+                  boolean forcePolygonLine, boolean labelPosition) {
         super();
         this.id = id;
         this.key = key;
         this.value = value;
         this.zoomAppear = zoomAppear;
+        this.zoomDisappear = zoomDisappear;
         this.renderable = renderable;
         this.forcePolygonLine = forcePolygonLine;
         this.labelPosition = labelPosition;
@@ -112,6 +126,13 @@ public class OSMTag {
      */
     public final byte getZoomAppear() {
         return this.zoomAppear;
+    }
+
+    /**
+     * @return the last zoom level an entity with this tag is written for (Byte.MAX_VALUE = no limit)
+     */
+    public final byte getZoomDisappear() {
+        return this.zoomDisappear;
     }
 
     @Override

@@ -12,16 +12,17 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
+// LoMaps fork: only the modules the map writer needs (the Android modules need the Android SDK)
 include ':mapsforge-core'
-include ':mapsforge-map'
-include ':mapsforge-map-android'
-include ':mapsforge-map-awt'
-include ':mapsforge-map-reader'
+// include ':mapsforge-map'
+// include ':mapsforge-map-android'
+// include ':mapsforge-map-awt'
+// include ':mapsforge-map-reader'
 include ':mapsforge-map-writer'
-include ':mapsforge-poi'
-include ':mapsforge-poi-android'
-include ':mapsforge-poi-awt'
-include ':mapsforge-poi-writer'
-include ':mapsforge-samples-android'
-include ':mapsforge-samples-awt'
-include ':mapsforge-themes'
+// include ':mapsforge-poi'
+// include ':mapsforge-poi-android'
+// include ':mapsforge-poi-awt'
+// include ':mapsforge-poi-writer'
+// include ':mapsforge-samples-android'
+// include ':mapsforge-samples-awt'
+// include ':mapsforge-themes'

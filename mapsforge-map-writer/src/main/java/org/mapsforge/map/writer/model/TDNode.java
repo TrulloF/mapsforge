@@ -187,6 +187,18 @@ public class TDNode {
         return OSMTagMapping.getInstance().getZoomAppearPOI(this.tags.keySet());
     }
 
+    /**
+     * LoMaps fork.
+     *
+     * @return the last zoom level the node is written for (Byte.MAX_VALUE = no limit)
+     */
+    public byte getZoomDisappear() {
+        if (this.tags == null || this.tags.size() == 0) {
+            return Byte.MAX_VALUE;
+        }
+        return OSMTagMapping.getInstance().getZoomDisappearPOI(this.tags.keySet());
+    }
+
     @Override
     public int hashCode() {
         final int prime = 31;

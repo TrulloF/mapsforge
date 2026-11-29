@@ -205,6 +205,15 @@ public class TDWay {
     }
 
     /**
+     * LoMaps fork.
+     *
+     * @return the last zoom level this entity is written for (Byte.MAX_VALUE = no limit)
+     */
+    public byte getMaximumZoomLevel() {
+        return OSMTagMapping.getInstance().getZoomDisappearWay(this.tags.keySet());
+    }
+
+    /**
      * @return the name
      */
     public String getName() {

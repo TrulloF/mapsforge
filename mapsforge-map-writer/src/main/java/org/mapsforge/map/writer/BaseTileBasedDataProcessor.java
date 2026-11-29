@@ -467,9 +467,11 @@ abstract class BaseTileBasedDataProcessor implements TileBasedDataProcessor, Nod
         }
 
         byte minZoomLevel = poi.getZoomAppear();
+        byte maxZoomLevel = poi.getZoomDisappear();
         for (int i = 0; i < this.zoomIntervalConfiguration.getNumberOfZoomIntervals(); i++) {
-            // is POI seen in a zoom interval?
-            if (minZoomLevel <= this.zoomIntervalConfiguration.getMaxZoom(i)) {
+            // is POI seen in a zoom interval? (LoMaps fork: and not gone before it starts)
+            if (minZoomLevel <= this.zoomIntervalConfiguration.getMaxZoom(i)
+                    && maxZoomLevel >= this.zoomIntervalConfiguration.getMinZoom(i)) {
                 long tileCoordinateX = MercatorProjection.longitudeToTileX(
                         LatLongUtils.microdegreesToDegrees(poi.getLongitude()),
                         this.zoomIntervalConfiguration.getBaseZoom(i));
@@ -488,9 +490,11 @@ abstract class BaseTileBasedDataProcessor implements TileBasedDataProcessor, Nod
     protected void addWayToTiles(TDWay way, int enlargement) {
         int bboxEnlargementLocal = enlargement;
         byte minZoomLevel = way.getMinimumZoomLevel();
+        byte maxZoomLevel = way.getMaximumZoomLevel();
         for (int i = 0; i < this.zoomIntervalConfiguration.getNumberOfZoomIntervals(); i++) {
-            // is way seen in a zoom interval?
-            if (minZoomLevel <= this.zoomIntervalConfiguration.getMaxZoom(i)) {
+            // is way seen in a zoom interval? (LoMaps fork: and not gone before it starts)
+            if (minZoomLevel <= this.zoomIntervalConfiguration.getMaxZoom(i)
+                    && maxZoomLevel >= this.zoomIntervalConfiguration.getMinZoom(i)) {
                 Set<TileCoordinate> matchedTiles = GeoUtils.mapWayToTiles(way,
                         this.zoomIntervalConfiguration.getBaseZoom(i), bboxEnlargementLocal);
                 boolean added = false;
