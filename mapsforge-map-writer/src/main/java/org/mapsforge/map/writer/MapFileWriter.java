@@ -273,9 +273,9 @@ public final class MapFileWriter {
 
     static final int MIN_TILE_BUFFER_SIZE = 0xF00000; // 15MB
 
-    static final int POI_DATA_BUFFER_SIZE = 0xA00000; // 10MB
+    static final int POI_DATA_BUFFER_SIZE = 0x3200000; // 50MB (LoMaps fork, was 10MB: BufferOverflowException on large regions)
 
-    static final int TILE_BUFFER_SIZE = 0xA00000; // 10MB
+    static final int TILE_BUFFER_SIZE = 0x3200000; // 50MB (LoMaps fork, was 10MB)
 
     // private static final int PIXEL_COMPRESSION_MAX_DELTA = 5;
 
@@ -283,7 +283,7 @@ public final class MapFileWriter {
 
     static final int WAY_BUFFER_SIZE = 0x100000; // 10MB
 
-    static final int WAY_DATA_BUFFER_SIZE = 0xA00000; // 10MB
+    static final int WAY_DATA_BUFFER_SIZE = 0x3200000; // 50MB (LoMaps fork, was 10MB)
 
     // private static final CoastlineHandler COASTLINE_HANDLER = new
     // CoastlineHandler();
