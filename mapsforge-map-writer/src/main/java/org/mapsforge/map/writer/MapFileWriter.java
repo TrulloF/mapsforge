@@ -154,10 +154,17 @@ public final class MapFileWriter {
 
             Geometry processedGeometry = originalGeometry;
 
+            // LoMaps fork: lines mapped with way-clipping="false" are stored whole. Clipped copies of neighbouring
+            // tiles overlap (bbox-enlargement) and start at different points, so their dashes are out of phase.
+            boolean wholeLine = (originalGeometry instanceof LineString || originalGeometry instanceof MultiLineString)
+                    && !this.configuration.getTagMapping().isWayClipping(this.way.getTags().keySet());
+            if (wholeLine && !this.tileAsGeometry.intersects(originalGeometry)) {
+                return null;
+            }
 
             if ((originalGeometry instanceof Polygon || originalGeometry instanceof MultiPolygon) && this.configuration.isPolygonClipping()
                     || (originalGeometry instanceof LineString || originalGeometry instanceof MultiLineString)
-                    && this.configuration.isWayClipping()) {
+                    && this.configuration.isWayClipping() && !wholeLine) {
                 processedGeometry = GeoUtils.clipToTile(this.way, originalGeometry, this.tileAsGeometry);
                 if (processedGeometry == null) {
                     return null;

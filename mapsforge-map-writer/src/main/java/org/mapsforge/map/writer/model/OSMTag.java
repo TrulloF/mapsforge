@@ -33,7 +33,7 @@ public class OSMTag {
     public static OSMTag fromOSMTag(OSMTag otherTag, short newID) {
         return new OSMTag(newID, otherTag.getKey(), otherTag.getValue(), otherTag.getZoomAppear(),
                 otherTag.getZoomDisappear(), otherTag.isRenderable(), otherTag.isForcePolygonLine(),
-                otherTag.isLabelPosition());
+                otherTag.isLabelPosition(), otherTag.isWayClipping());
     }
 
     /**
@@ -54,6 +54,8 @@ public class OSMTag {
     // TODO is the renderable attribute still needed?
     private final boolean renderable;
     private final String value;
+    // LoMaps fork: false = lines with this tag are stored whole in every tile they touch
+    private final boolean wayClipping;
     private final byte zoomAppear;
     // LoMaps fork: last zoom level an entity with this tag is written for (Byte.MAX_VALUE = no limit)
     private final byte zoomDisappear;
@@ -78,6 +80,16 @@ public class OSMTag {
      */
     public OSMTag(short id, String key, String value, byte zoomAppear, byte zoomDisappear, boolean renderable,
                   boolean forcePolygonLine, boolean labelPosition) {
+        this(id, key, value, zoomAppear, zoomDisappear, renderable, forcePolygonLine, labelPosition, true);
+    }
+
+    /**
+     * LoMaps fork: as above, plus the way-clipping flag.
+     *
+     * @param wayClipping false if lines with this tag must not be clipped to the tiles
+     */
+    public OSMTag(short id, String key, String value, byte zoomAppear, byte zoomDisappear, boolean renderable,
+                  boolean forcePolygonLine, boolean labelPosition, boolean wayClipping) {
         super();
         this.id = id;
         this.key = key;
@@ -87,6 +99,16 @@ public class OSMTag {
         this.renderable = renderable;
         this.forcePolygonLine = forcePolygonLine;
         this.labelPosition = labelPosition;
+        this.wayClipping = wayClipping;
+    }
+
+    /**
+     * LoMaps fork.
+     *
+     * @return false if lines with this tag must not be clipped to the tiles
+     */
+    public final boolean isWayClipping() {
+        return this.wayClipping;
     }
 
     @Override

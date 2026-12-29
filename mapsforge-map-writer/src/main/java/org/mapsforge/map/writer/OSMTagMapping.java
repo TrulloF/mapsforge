@@ -286,7 +286,11 @@ public final class OSMTagMapping {
                 boolean labelPosition = attributes.getNamedItem("label-position") == null ? false : Boolean
                         .parseBoolean(attributes.getNamedItem("label-position").getTextContent());
 
-                OSMTag osmTag = new OSMTag(this.wayID, key, value, zoom, zoomDisappear, renderable, forcePolygonLine, labelPosition);
+                // LoMaps fork: way-clipping="false" stores lines with this tag whole in every tile they touch
+                boolean wayClipping = attributes.getNamedItem("way-clipping") == null ? true : Boolean
+                        .parseBoolean(attributes.getNamedItem("way-clipping").getTextContent());
+
+                OSMTag osmTag = new OSMTag(this.wayID, key, value, zoom, zoomDisappear, renderable, forcePolygonLine, labelPosition, wayClipping);
                 if (!addWayTag(osmTag, equivalentValues)) {
                     continue;
                 }
@@ -525,7 +529,7 @@ public final class OSMTagMapping {
         assert original != null;
         OSMTag tag = this.stringToWayTag.get(OSMTag.tagKey(key, value));
         if (tag == null) {
-            tag = new OSMTag(this.wayID, original.getKey(), value, original.getZoomAppear(), original.getZoomDisappear(), original.isRenderable(), original.isForcePolygonLine(), original.isLabelPosition());
+            tag = new OSMTag(this.wayID, original.getKey(), value, original.getZoomAppear(), original.getZoomDisappear(), original.isRenderable(), original.isForcePolygonLine(), original.isLabelPosition(), original.isWayClipping());
             if (addWayTag(tag, null)) {
                 this.wayID++;
             } else {
@@ -606,6 +610,24 @@ public final class OSMTagMapping {
             }
         }
         return zoomDisappear;
+    }
+
+    /**
+     * LoMaps fork.
+     *
+     * @param tagSet the tag set
+     * @return false if any tag of the way is mapped with way-clipping="false"
+     */
+    public boolean isWayClipping(Set<Short> tagSet) {
+        if (tagSet != null) {
+            for (short s : tagSet) {
+                OSMTag tag = this.idToWayTag.get(Short.valueOf(s));
+                if (tag != null && !tag.isWayClipping()) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**
