@@ -29,6 +29,8 @@ import org.locationtech.jts.geom.MultiPolygon;
 import org.locationtech.jts.geom.Point;
 import org.locationtech.jts.geom.Polygon;
 import org.locationtech.jts.geom.TopologyException;
+import org.locationtech.jts.geom.prep.PreparedGeometry;
+import org.locationtech.jts.geom.prep.PreparedGeometryFactory;
 import org.locationtech.jts.simplify.TopologyPreservingSimplifier;
 import org.mapsforge.core.model.BoundingBox;
 import org.mapsforge.core.model.LatLong;
@@ -63,6 +65,8 @@ public final class GeoUtils {
      */
     public static final int MIN_NODES_POLYGON = 4;
 
+    private static final int MIN_POINTS_PREPARED = 200;
+
     private static final double[] EPSILON_ZERO = new double[]{0, 0};
     // JTS
     private static final GeometryFactory GEOMETRY_FACTORY = new GeometryFactory();
@@ -81,20 +85,33 @@ public final class GeoUtils {
      * @return the clipped geometry
      */
     public static Geometry clipToTile(TDWay way, Geometry geometry, Geometry tileAsGeometry) {
+        if (!geometry.isValid()) {
+            // this should stop the problem of non-noded intersections that trigger an error when
+            // clipping
+            LOGGER.warning("invalid geometry prior to tile clipping, trying to repair " + way.getId());
+            geometry = JTSUtils.repairInvalidPolygon(geometry);
+            if (!geometry.isValid()) {
+                LOGGER.warning("invalid geometry even after attempt to fix " + way.getId());
+            }
+        }
+        return clipValidToTile(way, geometry, tileAsGeometry);
+    }
+
+    /**
+     * Clips a geometry that is known to be valid to a tile (LoMaps fork: checking a coastline again for every tile takes
+     * longer than clipping it).
+     *
+     * @param way                 the way
+     * @param geometry            the valid geometry
+     * @param tileAsGeometry      the tile as geometry
+     * @return the clipped geometry
+     */
+    public static Geometry clipValidToTile(TDWay way, Geometry geometry, Geometry tileAsGeometry) {
         Geometry ret;
 
         // clip the geometry by intersection with the bounding box of the tile
         // may throw a TopologyException
         try {
-            if (!geometry.isValid()) {
-                // this should stop the problem of non-noded intersections that trigger an error when
-                // clipping
-                LOGGER.warning("invalid geometry prior to tile clipping, trying to repair " + way.getId());
-                geometry = JTSUtils.repairInvalidPolygon(geometry);
-                if (!geometry.isValid()) {
-                    LOGGER.warning("invalid geometry even after attempt to fix " + way.getId());
-                }
-            }
             ret = tileAsGeometry.intersection(geometry);
             // according to Ludwig (see issue332) valid polygons may become invalid by clipping (at least
             // in the Python shapely library
@@ -191,10 +208,10 @@ public final class GeoUtils {
      * @return the boundary of way
      */
     public static BoundingBox mapWayToBoundingBox(TDWay way) {
-        TDNode[] wayNodes = way.getWayNodes();
-        if (wayNodes.length < 3) {
+        if (way.getWayNodeCount() < 3) {
             return null;
         }
+        TDNode[] wayNodes = way.getWayNodes();
         try {
             double lat = LatLongUtils.microdegreesToDegrees(wayNodes[0].getLatitude());
             double lon = LatLongUtils.microdegreesToDegrees(wayNodes[0].getLongitude());
@@ -251,8 +268,17 @@ public final class GeoUtils {
             return Collections.emptySet();
         }
 
+        return mapWayToTiles(way, JTSUtils.toJTSGeometry(way), baseZoomLevel, enlargementInMeter);
+    }
+
+    /**
+     * LoMaps fork: like {@link #mapWayToTiles(TDWay, byte, int)} for several zoom levels with the same geometry.
+     *
+     * @param wayGeometry the result of {@link JTSUtils#toJTSGeometry(TDWay)}, may be null
+     */
+    public static Set<TileCoordinate> mapWayToTiles(final TDWay way, final Geometry wayGeometry,
+                                                    final byte baseZoomLevel, final int enlargementInMeter) {
         HashSet<TileCoordinate> matchedTiles = new HashSet<>();
-        Geometry wayGeometry = JTSUtils.toJTSGeometry(way);
         if (wayGeometry == null) {
             way.setInvalid(true);
             LOGGER.fine("unable to create geometry from way: " + way.getId());
@@ -260,12 +286,19 @@ public final class GeoUtils {
         }
 
         TileCoordinate[] bbox = getWayBoundingBox(way, baseZoomLevel, enlargementInMeter);
+        // LoMaps fork: a prepared geometry has an index of its segments, which pays off for many points and tiles
+        PreparedGeometry preparedGeometry = null;
+        if (wayGeometry.getNumPoints() > MIN_POINTS_PREPARED
+                && (bbox[1].getX() - bbox[0].getX() + 1L) * (bbox[1].getY() - bbox[0].getY() + 1L) > 4) {
+            preparedGeometry = PreparedGeometryFactory.prepare(wayGeometry);
+        }
         // calculate the tile coordinates and the corresponding bounding boxes
         try {
             for (int k = bbox[0].getX(); k <= bbox[1].getX(); k++) {
                 for (int l = bbox[0].getY(); l <= bbox[1].getY(); l++) {
                     Geometry bboxGeometry = tileToJTSGeometry(k, l, baseZoomLevel, enlargementInMeter);
-                    if (bboxGeometry.intersects(wayGeometry)) {
+                    if (preparedGeometry != null ? preparedGeometry.intersects(bboxGeometry)
+                            : bboxGeometry.intersects(wayGeometry)) {
                         matchedTiles.add(new TileCoordinate(k, l, baseZoomLevel));
                     }
                 }
@@ -433,11 +466,13 @@ public final class GeoUtils {
 
     private static TileCoordinate[] getWayBoundingBox(final TDWay way, byte zoomlevel, int enlargementInMeter) {
         double maxx = Double.NEGATIVE_INFINITY, maxy = Double.NEGATIVE_INFINITY, minx = Double.POSITIVE_INFINITY, miny = Double.POSITIVE_INFINITY;
-        for (TDNode coordinate : way.getWayNodes()) {
-            maxy = Math.max(maxy, LatLongUtils.microdegreesToDegrees(coordinate.getLatitude()));
-            miny = Math.min(miny, LatLongUtils.microdegreesToDegrees(coordinate.getLatitude()));
-            maxx = Math.max(maxx, LatLongUtils.microdegreesToDegrees(coordinate.getLongitude()));
-            minx = Math.min(minx, LatLongUtils.microdegreesToDegrees(coordinate.getLongitude()));
+        for (int i = 0, n = way.getWayNodeCount(); i < n; i++) {
+            double lat = LatLongUtils.microdegreesToDegrees(way.getWayNodeLatitude(i));
+            double lon = LatLongUtils.microdegreesToDegrees(way.getWayNodeLongitude(i));
+            maxy = Math.max(maxy, lat);
+            miny = Math.min(miny, lat);
+            maxx = Math.max(maxx, lon);
+            minx = Math.min(minx, lon);
         }
 
         double[] epsilonsTopLeft = computeTileEnlargement(maxy, enlargementInMeter);

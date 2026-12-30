@@ -4,7 +4,7 @@ plugins {
 
 allprojects {
     group = 'org.mapsforge'
-    version = '0.31.0-lomaps3'  // LoMaps fork of 0.31.0 (zoom-disappear, 50MB buffers, way-clipping)
+    version = '0.31.0-lomaps4'  // LoMaps fork of 0.31.0 (zoom-disappear, 50MB buffers, way-clipping, large geometries, compact nodes)
 
     ext.jUnitVersion = "4.12"
 

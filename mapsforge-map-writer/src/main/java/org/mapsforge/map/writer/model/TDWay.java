@@ -66,6 +66,9 @@ public class TDWay {
         // only ways with at least 2 way nodes are valid ways
         if (way.getWayNodes().size() >= 2) {
             boolean validWay = true;
+            if (resolver instanceof CompactNodeStore) {
+                return fromWay(way, (CompactNodeStore) resolver, ster, knownWayTags);
+            }
             // retrieve way nodes from data store
             TDNode[] waynodes = new TDNode[way.getWayNodes().size()];
             int i = 0;
@@ -103,6 +106,36 @@ public class TDWay {
         return null;
     }
 
+    /**
+     * LoMaps fork: same rules as above, the way only keeps the indices of its nodes in the node store.
+     */
+    private static TDWay fromWay(Way way, CompactNodeStore nodeStore, SpecialTagExtractionResult ster,
+                                 Map<Short, Object> knownWayTags) {
+        int[] nodeIndices = new int[way.getWayNodes().size()];
+        int i = 0;
+        for (WayNode waynode : way.getWayNodes()) {
+            int index = nodeStore.indexOf(waynode.getNodeId());
+            if (index < 0) {
+                LOGGER.finer("unknown way node: " + waynode.getNodeId() + " in way " + way.getId());
+                return null;
+            }
+            nodeIndices[i++] = index;
+        }
+
+        byte shape = LINE;
+        if (nodeIndices[0] == nodeIndices[nodeIndices.length - 1]) {
+            if (nodeIndices.length < GeoUtils.MIN_NODES_POLYGON) {
+                LOGGER.finer("Found closed polygon with fewer than 4 way nodes. Way-id: " + way.getId());
+                return null;
+            }
+            if (OSMUtils.isArea(way)) {
+                shape = SIMPLE_POLYGON;
+            }
+        }
+        return new TDWay(way.getId(), ster.getLayer(), ster.getName(), ster.getHousenumber(), ster.getRef(),
+                knownWayTags, shape, null, nodeStore, nodeIndices);
+    }
+
     private final String houseNumber;
     private final long id;
     private boolean invalid;
@@ -113,7 +146,24 @@ public class TDWay {
     private byte shape;
     private Map<Short, Object> tags;
 
+    // either the nodes or their indices in the node store
     private final TDNode[] wayNodes;
+    private final CompactNodeStore nodeStore;
+    private final int[] nodeIndices;
+
+    private TDWay(long id, byte layer, String name, String houseNumber, String ref, Map<Short, Object> tags, byte shape,
+                  TDNode[] wayNodes, CompactNodeStore nodeStore, int[] nodeIndices) {
+        this.id = id;
+        this.layer = layer;
+        this.name = name;
+        this.houseNumber = houseNumber;
+        this.ref = ref;
+        this.tags = tags;
+        this.shape = shape;
+        this.wayNodes = wayNodes;
+        this.nodeStore = nodeStore;
+        this.nodeIndices = nodeIndices;
+    }
 
     /**
      * Constructor.
@@ -129,14 +179,7 @@ public class TDWay {
      */
     public TDWay(long id, byte layer, String name, String houseNumber, String ref, Map<Short, Object> tags, byte shape,
                  TDNode[] wayNodes) {
-        this.id = id;
-        this.layer = layer;
-        this.name = name;
-        this.houseNumber = houseNumber;
-        this.ref = ref;
-        this.tags = tags;
-        this.shape = shape;
-        this.wayNodes = wayNodes;
+        this(id, layer, name, houseNumber, ref, tags, shape, wayNodes, null, null);
     }
 
     /**
@@ -150,12 +193,7 @@ public class TDWay {
      * @param wayNodes    the way nodes
      */
     public TDWay(long id, byte layer, String name, String houseNumber, String ref, TDNode[] wayNodes) {
-        this.id = id;
-        this.layer = layer;
-        this.name = name;
-        this.houseNumber = houseNumber;
-        this.ref = ref;
-        this.wayNodes = wayNodes;
+        this(id, layer, name, houseNumber, ref, null, LINE, wayNodes, null, null);
     }
 
     @Override
@@ -242,10 +280,47 @@ public class TDWay {
     }
 
     /**
+     * The array may be created by this call: do not call it in a loop and do not modify it.
+     *
      * @return the way nodes
      */
     public TDNode[] getWayNodes() {
-        return this.wayNodes;
+        if (this.nodeIndices == null) {
+            return this.wayNodes;
+        }
+        TDNode[] nodes = new TDNode[this.nodeIndices.length];
+        for (int i = 0; i < nodes.length; i++) {
+            nodes[i] = this.nodeStore.createNode(this.nodeIndices[i]);
+        }
+        return nodes;
+    }
+
+    /**
+     * @return the number of way nodes
+     */
+    public int getWayNodeCount() {
+        return this.nodeIndices != null ? this.nodeIndices.length : this.wayNodes.length;
+    }
+
+    /**
+     * @return the id of the way node at the given position
+     */
+    public long getWayNodeId(int i) {
+        return this.nodeIndices != null ? this.nodeStore.getId(this.nodeIndices[i]) : this.wayNodes[i].getId();
+    }
+
+    /**
+     * @return the latitude of the way node at the given position in microdegrees
+     */
+    public int getWayNodeLatitude(int i) {
+        return this.nodeIndices != null ? this.nodeStore.getLatitude(this.nodeIndices[i]) : this.wayNodes[i].getLatitude();
+    }
+
+    /**
+     * @return the longitude of the way node at the given position in microdegrees
+     */
+    public int getWayNodeLongitude(int i) {
+        return this.nodeIndices != null ? this.nodeStore.getLongitude(this.nodeIndices[i]) : this.wayNodes[i].getLongitude();
     }
 
     @Override
@@ -348,8 +423,8 @@ public class TDWay {
      * @return true, if the way has at least 4 coordinates and the first and last coordinate are equal
      */
     public boolean isValidClosedLine() {
-        return this.wayNodes != null && this.wayNodes.length >= GeoUtils.MIN_NODES_POLYGON
-                && this.wayNodes[0].getId() == this.wayNodes[this.wayNodes.length - 1].getId();
+        return (this.wayNodes != null || this.nodeIndices != null) && getWayNodeCount() >= GeoUtils.MIN_NODES_POLYGON
+                && getWayNodeId(0) == getWayNodeId(getWayNodeCount() - 1);
     }
 
     /**
@@ -414,15 +489,15 @@ public class TDWay {
     @Override
     public String toString() {
         return "TDWay [id=" + this.id
-                + (this.wayNodes.length > 0 ? (", latitude=" + LatLongUtils.microdegreesToDegrees(this.wayNodes[0].getLatitude())
-                + ", longitude=" + LatLongUtils.microdegreesToDegrees(this.wayNodes[0].getLongitude())) : "")
+                + (getWayNodeCount() > 0 ? (", latitude=" + LatLongUtils.microdegreesToDegrees(getWayNodeLatitude(0))
+                + ", longitude=" + LatLongUtils.microdegreesToDegrees(getWayNodeLongitude(0))) : "")
                 + ", name=" + this.name + ", tags=" + Arrays.toString(this.tags.keySet().toArray()) + ", polygon=" + this.shape + "]";
     }
 
     public String toStringDetailed() {
         return "TDWay [id=" + this.id
-                + (this.wayNodes.length > 0 ? (", latitude=" + LatLongUtils.microdegreesToDegrees(this.wayNodes[0].getLatitude())
-                + ", longitude=" + LatLongUtils.microdegreesToDegrees(this.wayNodes[0].getLongitude())) : "")
+                + (getWayNodeCount() > 0 ? (", latitude=" + LatLongUtils.microdegreesToDegrees(getWayNodeLatitude(0))
+                + ", longitude=" + LatLongUtils.microdegreesToDegrees(getWayNodeLongitude(0))) : "")
                 + ", name=" + this.name + ", tags=" + OSMUtils.tagsToString(this.tags, true) + ", polygon=" + this.shape + "]";
     }
 

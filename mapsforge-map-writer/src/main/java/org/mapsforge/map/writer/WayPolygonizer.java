@@ -17,6 +17,8 @@ package org.mapsforge.map.writer;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.Polygon;
+import org.locationtech.jts.geom.prep.PreparedGeometry;
+import org.locationtech.jts.geom.prep.PreparedGeometryFactory;
 import org.mapsforge.map.writer.model.TDNode;
 import org.mapsforge.map.writer.model.TDWay;
 import org.mapsforge.map.writer.util.JTSUtils;
@@ -39,23 +41,38 @@ class WayPolygonizer {
     }
 
     private static final int MIN_NODES_POLYGON = 4;
+    private static final int MIN_NODES_PREPARED = 500;
+
+    /**
+     * LoMaps fork: whether the polygon at index k covers the one at index l. The sea has thousands of islands, so the
+     * polygon with its 200,000 nodes gets an index instead of being compared from scratch with each of them.
+     */
+    private static boolean covers(Polygon[] polygons, PreparedGeometry[] prepared, int k, int l) {
+        if (polygons[k].getNumPoints() < MIN_NODES_PREPARED) {
+            return polygons[k].covers(polygons[l]);
+        }
+        if (!polygons[k].getEnvelopeInternal().covers(polygons[l].getEnvelopeInternal())) {
+            return false;
+        }
+        if (prepared[k] == null) {
+            prepared[k] = PreparedGeometryFactory.prepare(polygons[k]);
+        }
+        return prepared[k].covers(polygons[l]);
+    }
 
     private static boolean isClosedPolygon(Deque<TDWay> currentPolygonSegments) {
         TDWay c1Start = currentPolygonSegments.getFirst();
         TDWay c1End = currentPolygonSegments.getLast();
 
-        long startFirst = c1Start.isReversedInRelation() ? c1Start.getWayNodes()[c1Start.getWayNodes().length - 1]
-                .getId() : c1Start.getWayNodes()[0].getId();
+        long startFirst = c1Start.isReversedInRelation() ? c1Start.getWayNodeId(c1Start.getWayNodeCount() - 1) : c1Start.getWayNodeId(0);
 
-        long endLast = c1End.isReversedInRelation() ? c1End.getWayNodes()[0].getId() : c1End.getWayNodes()[c1End
-                .getWayNodes().length - 1].getId();
+        long endLast = c1End.isReversedInRelation() ? c1End.getWayNodeId(0) : c1End.getWayNodeId(c1End.getWayNodeCount() - 1);
 
         return startFirst == endLast;
     }
 
     private static boolean isClosedPolygon(TDWay way) {
-        TDNode[] waynodes = way.getWayNodes();
-        return waynodes[0].getId() == waynodes[waynodes.length - 1].getId();
+        return way.getWayNodeId(0) == way.getWayNodeId(way.getWayNodeCount() - 1);
     }
 
     private static Coordinate[] toCoordinates(Collection<TDWay> linestrings) {
@@ -121,7 +138,7 @@ class WayPolygonizer {
 
             // first extract all way that are closed polygons in their own right
             if (isClosedPolygon(tdWay)) {
-                if (tdWay.getWayNodes().length < MIN_NODES_POLYGON) {
+                if (tdWay.getWayNodeCount() < MIN_NODES_POLYGON) {
                     this.illegal.add(tdWay);
                 } else {
                     Deque<TDWay> cluster = new ArrayDeque<>();
@@ -169,14 +186,13 @@ class WayPolygonizer {
                 // last way in current polygon
                 TDWay c1End = currentPolygonSegments.getLast();
 
-                long startFirst = c1Start.isReversedInRelation() ? c1Start.getWayNodes()[c1Start.getWayNodes().length - 1]
-                        .getId() : c1Start.getWayNodes()[0].getId();
+                long startFirst = c1Start.isReversedInRelation() ? c1Start.getWayNodeId(c1Start.getWayNodeCount() - 1) : c1Start.getWayNodeId(0);
 
-                long endLast = c1End.isReversedInRelation() ? c1End.getWayNodes()[0].getId()
-                        : c1End.getWayNodes()[c1End.getWayNodes().length - 1].getId();
+                long endLast = c1End.isReversedInRelation() ? c1End.getWayNodeId(0)
+                        : c1End.getWayNodeId(c1End.getWayNodeCount() - 1);
 
-                long currentFirst = current.getWayNodes()[0].getId();
-                long currentLast = current.getWayNodes()[current.getWayNodes().length - 1].getId();
+                long currentFirst = current.getWayNodeId(0);
+                long currentLast = current.getWayNodeId(current.getWayNodeCount() - 1);
 
                 // current way end connects to the start of the current polygon (correct direction)
                 if (startFirst == currentLast) {
@@ -253,6 +269,7 @@ class WayPolygonizer {
                     this.geometryFactory.createLinearRing(toCoordinates(polygon)), null);
         }
 
+        PreparedGeometry[] prepared = new PreparedGeometry[polygonGeometries.length];
         this.outerToInner = new HashMap<>();
         HashSet<Integer> inner = new HashSet<>();
         for (int k = 0; k < polygonGeometries.length; k++) {
@@ -264,7 +281,7 @@ class WayPolygonizer {
                     continue;
                 }
 
-                if (polygonGeometries[k].covers(polygonGeometries[l])) {
+                if (covers(polygonGeometries, prepared, k, l)) {
                     List<Integer> inners = this.outerToInner.get(Integer.valueOf(k));
                     if (inners == null) {
                         inners = new ArrayList<>();
@@ -273,7 +290,7 @@ class WayPolygonizer {
                     inners.add(Integer.valueOf(l));
                     inner.add(Integer.valueOf(l));
                 } else if (!this.outerToInner.containsKey(Integer.valueOf(k))
-                        && polygonGeometries[l].covers(polygonGeometries[k])) {
+                        && covers(polygonGeometries, prepared, l, k)) {
                     List<Integer> inners = this.outerToInner.get(Integer.valueOf(l));
                     if (inners == null) {
                         inners = new ArrayList<>();

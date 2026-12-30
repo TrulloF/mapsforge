@@ -20,6 +20,7 @@
  */
 package org.mapsforge.map.writer;
 
+import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.CacheStats;
@@ -48,6 +49,7 @@ import org.mapsforge.map.writer.model.ZoomIntervalConfiguration;
 import org.mapsforge.map.writer.util.Constants;
 import org.mapsforge.map.writer.util.GeoUtils;
 import org.mapsforge.map.writer.util.JTSUtils;
+import org.mapsforge.map.writer.util.LargeGeometryClipper;
 import org.mapsforge.map.writer.util.OSMUtils;
 import org.mapsforge.map.writer.util.PolyLabel;
 
@@ -74,6 +76,13 @@ import java.util.logging.Logger;
 public final class MapFileWriter {
     private static class JTSGeometryCacheLoader extends CacheLoader<TDWay, Geometry> {
         private final TileBasedDataProcessor datastore;
+        // LoMaps fork: coastlines and other large polygons are needed again in every row of tiles, but the geometry cache
+        // is limited by number and drops them in between. Checking and repairing them takes seconds each time.
+        private final Cache<TDWay, Geometry> largeGeometries = CacheBuilder.newBuilder()
+                .concurrencyLevel(1)
+                .maximumWeight(LARGE_GEOMETRY_CACHE_SIZE_IN_POINTS)
+                .weigher((TDWay way, Geometry geometry) -> geometry.getNumPoints())
+                .build();
 
         JTSGeometryCacheLoader(TileBasedDataProcessor datastore) {
             super();
@@ -84,6 +93,10 @@ public final class MapFileWriter {
         public Geometry load(TDWay way) throws Exception {
             if (way.isInvalid()) {
                 throw new Exception("way is known to be invalid: " + way.getId());
+            }
+            Geometry largeGeometry = this.largeGeometries.getIfPresent(way);
+            if (largeGeometry != null) {
+                return largeGeometry;
             }
             List<TDWay> innerWaysOfMultipolygon = this.datastore.getInnerWaysOfMultipolygon(way.getId());
             Geometry geometry = JTSUtils.toJtsGeometry(way, innerWaysOfMultipolygon);
@@ -98,13 +111,18 @@ public final class MapFileWriter {
                     throw new Exception("invalid geometry even after attempt to fix " + way.getId());
                 }
             }
+            if (geometry.getNumPoints() > LARGE_GEOMETRY_MIN_POINTS) {
+                this.largeGeometries.put(way, geometry);
+            }
             return geometry;
         }
     }
 
     private static class WayPreprocessingCallable implements Callable<WayPreprocessingResult> {
+        private final LargeGeometryClipper clipper;
         private final MapWriterConfiguration configuration;
         private final LoadingCache<TDWay, Geometry> jtsGeometryCache;
+        private final Cache<TDWay, LatLong> labelCache;
         private final byte maxZoomInterval;
         private final TileCoordinate tile;
         private final Geometry tileAsGeometry;
@@ -115,11 +133,16 @@ public final class MapFileWriter {
          * @param tile             the {@link TileCoordinate}
          * @param maxZoomInterval  the maximum zoom
          * @param jtsGeometryCache the {@link LoadingCache} for {@link Geometry} objects
+         * @param clipper          cuts large geometries in several steps
+         * @param labelCache       the label positions of large geometries
          * @param configuration    the {@link MapWriterConfiguration}
          */
         WayPreprocessingCallable(TDWay way, TileCoordinate tile, Geometry tileAsGeometry, byte maxZoomInterval,
-                LoadingCache<TDWay, Geometry> jtsGeometryCache, MapWriterConfiguration configuration) {
+                LoadingCache<TDWay, Geometry> jtsGeometryCache, LargeGeometryClipper clipper,
+                Cache<TDWay, LatLong> labelCache, MapWriterConfiguration configuration) {
             super();
+            this.clipper = clipper;
+            this.labelCache = labelCache;
             this.way = way;
             this.tile = tile;
             this.tileAsGeometry = tileAsGeometry;
@@ -165,7 +188,9 @@ public final class MapFileWriter {
             if ((originalGeometry instanceof Polygon || originalGeometry instanceof MultiPolygon) && this.configuration.isPolygonClipping()
                     || (originalGeometry instanceof LineString || originalGeometry instanceof MultiLineString)
                     && this.configuration.isWayClipping() && !wholeLine) {
-                processedGeometry = GeoUtils.clipToTile(this.way, originalGeometry, this.tileAsGeometry);
+                // LoMaps fork: the geometry cache only has valid geometries
+                processedGeometry = GeoUtils.clipValidToTile(this.way,
+                        this.clipper.reduceToSurroundings(this.way, originalGeometry, this.tile), this.tileAsGeometry);
                 if (processedGeometry == null) {
                     return null;
                 }
@@ -209,11 +234,21 @@ public final class MapFileWriter {
                     }
                 }
                 if (labelPosition) {
-                    if (this.configuration.isPolylabel()) {
-                        Point labelPoint = PolyLabel.get(originalGeometry);
-                        labelCoordinate = new LatLong(labelPoint.getY(), labelPoint.getX());
-                    } else {
-                        labelCoordinate = GeoUtils.computeInteriorPoint(originalGeometry);
+                    // LoMaps fork: the label position is the same in all tiles
+                    boolean large = originalGeometry.getNumPoints() > 100;
+                    if (large) {
+                        labelCoordinate = this.labelCache.getIfPresent(this.way);
+                    }
+                    if (labelCoordinate == null) {
+                        if (this.configuration.isPolylabel()) {
+                            Point labelPoint = PolyLabel.get(originalGeometry);
+                            labelCoordinate = new LatLong(labelPoint.getY(), labelPoint.getX());
+                        } else {
+                            labelCoordinate = GeoUtils.computeInteriorPoint(originalGeometry);
+                        }
+                        if (large && labelCoordinate != null) {
+                            this.labelCache.put(this.way, labelCoordinate);
+                        }
                     }
                 }
             }
@@ -346,6 +381,9 @@ public final class MapFileWriter {
     private static ExecutorService EXECUTOR_SERVICE;
 
     private static final int JTS_GEOMETRY_CACHE_SIZE = 50000;
+    private static final int LARGE_GEOMETRY_MIN_POINTS = 1000;
+    // about 300 MB
+    private static final long LARGE_GEOMETRY_CACHE_SIZE_IN_POINTS = 8_000_000;
     private static final String MAGIC_BYTE = "mapsforge binary OSM";
     private static final int OFFSET_FILE_SIZE = 28;
     private static final float PROGRESS_PERCENT_STEP = 10f;
@@ -381,14 +419,16 @@ public final class MapFileWriter {
         final LoadingCache<TDWay, Geometry> jtsGeometryCache = CacheBuilder.newBuilder()
                 .maximumSize(JTS_GEOMETRY_CACHE_SIZE).concurrencyLevel(Runtime.getRuntime().availableProcessors() * 2)
                 .build(new JTSGeometryCacheLoader(dataProcessor));
+        final LargeGeometryClipper clipper = new LargeGeometryClipper(configuration.getBboxEnlargement());
+        final Cache<TDWay, LatLong> labelCache = CacheBuilder.newBuilder().maximumSize(JTS_GEOMETRY_CACHE_SIZE).build();
 
         // SUB FILES
         // for each zoom interval write a sub file
         long currentFileSize = totalHeaderSize;
         for (int i = 0; i < amountOfZoomIntervals; i++) {
             // SUB FILE INDEX AND DATA
-            long subfileSize = writeSubfile(currentFileSize, i, dataProcessor, jtsGeometryCache, randomAccessFile,
-                    configuration);
+            long subfileSize = writeSubfile(currentFileSize, i, dataProcessor, jtsGeometryCache, clipper, labelCache,
+                    randomAccessFile, configuration);
             // SUB FILE META DATA IN CONTAINER HEADER
             writeSubfileMetaDataToContainerHeader(dataProcessor.getZoomIntervalConfiguration(), i, currentFileSize,
                     subfileSize, containerHeaderBuffer);
@@ -835,6 +875,7 @@ public final class MapFileWriter {
 
     private static void processTile(MapWriterConfiguration configuration, TileCoordinate tileCoordinate,
                                     TileBasedDataProcessor dataProcessor, LoadingCache<TDWay, Geometry> jtsGeometryCache,
+                                    LargeGeometryClipper clipper, Cache<TDWay, LatLong> labelCache,
                                     int zoomIntervalIndex, ByteBuffer tileBuffer, ByteBuffer poiDataBuffer, ByteBuffer wayDataBuffer,
                                     ByteBuffer wayBuffer) {
         tileBuffer.clear();
@@ -896,7 +937,7 @@ public final class MapFileWriter {
                     for (TDWay way : ways) {
                         if (!way.isInvalid()) {
                             callables.add(new WayPreprocessingCallable(way, tileCoordinate, tileAsGeometry,
-                                    maxZoomCurrentInterval, jtsGeometryCache, configuration));
+                                    maxZoomCurrentInterval, jtsGeometryCache, clipper, labelCache, configuration));
                         }
                     }
                     try {
@@ -950,6 +991,7 @@ public final class MapFileWriter {
 
     private static long writeSubfile(final long startPositionSubfile, final int zoomIntervalIndex,
                                      final TileBasedDataProcessor dataStore, final LoadingCache<TDWay, Geometry> jtsGeometryCache,
+                                     final LargeGeometryClipper clipper, final Cache<TDWay, LatLong> labelCache,
                                      final RandomAccessFile randomAccessFile, final MapWriterConfiguration configuration) throws IOException {
         LOGGER.fine("writing data for zoom interval " + zoomIntervalIndex + ", number of tiles: "
                 + dataStore.getTileGridLayout(zoomIntervalIndex).getAmountTilesHorizontal()
@@ -995,7 +1037,7 @@ public final class MapFileWriter {
                 TileCoordinate tileCoordinate = new TileCoordinate(tileX, tileY, baseZoomCurrentInterval);
 
                 processIndexEntry(tileCoordinate, indexBuffer, currentSubfileOffset);
-                processTile(configuration, tileCoordinate, dataStore, jtsGeometryCache, zoomIntervalIndex, tileBuffer,
+                processTile(configuration, tileCoordinate, dataStore, jtsGeometryCache, clipper, labelCache, zoomIntervalIndex, tileBuffer,
                         poiDataBuffer, wayDataBuffer, wayBuffer);
                 currentSubfileOffset += tileBuffer.position();
 

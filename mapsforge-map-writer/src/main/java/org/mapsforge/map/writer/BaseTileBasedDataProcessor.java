@@ -24,6 +24,7 @@ import gnu.trove.map.hash.TShortIntHashMap;
 import gnu.trove.procedure.TObjectProcedure;
 import gnu.trove.set.TLongSet;
 import gnu.trove.set.hash.TLongHashSet;
+import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.Polygon;
 import org.locationtech.jts.geom.TopologyException;
 import org.mapsforge.core.model.BoundingBox;
@@ -31,6 +32,7 @@ import org.mapsforge.core.util.LatLongUtils;
 import org.mapsforge.core.util.MercatorProjection;
 import org.mapsforge.map.writer.model.*;
 import org.mapsforge.map.writer.util.GeoUtils;
+import org.mapsforge.map.writer.util.JTSUtils;
 import org.mapsforge.map.writer.util.OSMUtils;
 import org.openstreetmap.osmosis.core.domain.v0_6.Node;
 import org.openstreetmap.osmosis.core.domain.v0_6.Relation;
@@ -121,12 +123,13 @@ abstract class BaseTileBasedDataProcessor implements TileBasedDataProcessor, Nod
                     // merge way nodes from outer way segments
                     List<TDNode> waynodeList = new ArrayList<>();
                     for (TDWay outerSegment : outerPolygon) {
+                        TDNode[] segmentNodes = outerSegment.getWayNodes();
                         if (outerSegment.isReversedInRelation()) {
-                            for (int i = outerSegment.getWayNodes().length - 1; i >= 0; i--) {
-                                waynodeList.add(outerSegment.getWayNodes()[i]);
+                            for (int i = segmentNodes.length - 1; i >= 0; i--) {
+                                waynodeList.add(segmentNodes[i]);
                             }
                         } else {
-                            for (TDNode tdNode : outerSegment.getWayNodes()) {
+                            for (TDNode tdNode : segmentNodes) {
                                 waynodeList.add(tdNode);
                             }
                         }
@@ -222,12 +225,13 @@ abstract class BaseTileBasedDataProcessor implements TileBasedDataProcessor, Nod
                     } else {
                         List<TDNode> waynodeList = new ArrayList<>();
                         for (TDWay innerSegment : innerSegments) {
+                            TDNode[] segmentNodes = innerSegment.getWayNodes();
                             if (innerSegment.isReversedInRelation()) {
-                                for (int i = innerSegment.getWayNodes().length - 1; i >= 0; i--) {
-                                    waynodeList.add(innerSegment.getWayNodes()[i]);
+                                for (int i = segmentNodes.length - 1; i >= 0; i--) {
+                                    waynodeList.add(segmentNodes[i]);
                                 }
                             } else {
-                                for (TDNode tdNode : innerSegment.getWayNodes()) {
+                                for (TDNode tdNode : segmentNodes) {
                                     waynodeList.add(tdNode);
                                 }
                             }
@@ -491,11 +495,18 @@ abstract class BaseTileBasedDataProcessor implements TileBasedDataProcessor, Nod
         int bboxEnlargementLocal = enlargement;
         byte minZoomLevel = way.getMinimumZoomLevel();
         byte maxZoomLevel = way.getMaximumZoomLevel();
+        Geometry wayGeometry = null;
+        boolean geometryCreated = false;
         for (int i = 0; i < this.zoomIntervalConfiguration.getNumberOfZoomIntervals(); i++) {
             // is way seen in a zoom interval? (LoMaps fork: and not gone before it starts)
             if (minZoomLevel <= this.zoomIntervalConfiguration.getMaxZoom(i)
                     && maxZoomLevel >= this.zoomIntervalConfiguration.getMinZoom(i)) {
-                Set<TileCoordinate> matchedTiles = GeoUtils.mapWayToTiles(way,
+                // LoMaps fork: create and validate the geometry once, not for every zoom interval
+                if (!geometryCreated) {
+                    wayGeometry = JTSUtils.toJTSGeometry(way);
+                    geometryCreated = true;
+                }
+                Set<TileCoordinate> matchedTiles = GeoUtils.mapWayToTiles(way, wayGeometry,
                         this.zoomIntervalConfiguration.getBaseZoom(i), bboxEnlargementLocal);
                 boolean added = false;
                 for (TileCoordinate matchedTile : matchedTiles) {
@@ -610,11 +621,11 @@ abstract class BaseTileBasedDataProcessor implements TileBasedDataProcessor, Nod
                     TDWay pElem = pElems.get(i);
 
                     // Exclude most elements with bounding box
-                    if (pElem.getWayNodes().length < 3) {
+                    if (pElem.getWayNodeCount() < 3) {
                         continue;
                     }
-                    if (!rBox.contains(LatLongUtils.microdegreesToDegrees(pElem.getWayNodes()[0].getLatitude()),
-                            LatLongUtils.microdegreesToDegrees(pElem.getWayNodes()[0].getLongitude()))) {
+                    if (!rBox.contains(LatLongUtils.microdegreesToDegrees(pElem.getWayNodeLatitude(0)),
+                            LatLongUtils.microdegreesToDegrees(pElem.getWayNodeLongitude(0)))) {
                         continue;
                     }
 

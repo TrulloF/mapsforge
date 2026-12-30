@@ -18,6 +18,8 @@
 package org.mapsforge.map.writer;
 
 import org.mapsforge.core.model.BoundingBox;
+import org.mapsforge.core.util.LatLongUtils;
+import org.mapsforge.map.writer.model.CompactNodeStore;
 import org.mapsforge.map.writer.model.MapWriterConfiguration;
 import org.mapsforge.map.writer.model.TDNode;
 import org.mapsforge.map.writer.model.TDRelation;
@@ -59,13 +61,14 @@ public final class RAMTileBasedDataProcessor extends BaseTileBasedDataProcessor 
     final TLongObjectHashMap<TDWay> ways;
     private final TLongObjectHashMap<TDRelation> multipolygons;
 
-    private final TLongObjectHashMap<TDNode> nodes;
+    // LoMaps fork: id and position only, nodes with tags are kept by the tiles as POIs
+    private final CompactNodeStore nodes;
 
     private final RAMTileData[][][] tileData;
 
     private RAMTileBasedDataProcessor(MapWriterConfiguration configuration) {
         super(configuration);
-        this.nodes = new TLongObjectHashMap<>();
+        this.nodes = new CompactNodeStore();
         this.ways = new TLongObjectHashMap<>();
         this.multipolygons = new TLongObjectHashMap<>();
         this.tileData = new RAMTileData[this.zoomIntervalConfiguration.getNumberOfZoomIntervals()][][];
@@ -79,9 +82,11 @@ public final class RAMTileBasedDataProcessor extends BaseTileBasedDataProcessor 
     @Override
     public void addNode(Node node) {
         super.addNode(node);
-        TDNode tdNode = TDNode.fromNode(node, this.preferredLanguages);
-        this.nodes.put(tdNode.getId(), tdNode);
-        addPOI(tdNode);
+        this.nodes.add(node.getId(), LatLongUtils.degreesToMicrodegrees(node.getLatitude()),
+                LatLongUtils.degreesToMicrodegrees(node.getLongitude()));
+        if (!node.getTags().isEmpty()) {
+            addPOI(TDNode.fromNode(node, this.preferredLanguages));
+        }
     }
 
     @Override
@@ -96,7 +101,7 @@ public final class RAMTileBasedDataProcessor extends BaseTileBasedDataProcessor 
     @Override
     public void addWay(Way way) {
         super.addWay(way);
-        TDWay tdWay = TDWay.fromWay(way, this, this.preferredLanguages);
+        TDWay tdWay = TDWay.fromWay(way, this.nodes, this.preferredLanguages);
         if (tdWay == null) {
             return;
         }
@@ -168,9 +173,12 @@ public final class RAMTileBasedDataProcessor extends BaseTileBasedDataProcessor 
         return getInnerWaysOfMultipolygon(innerwayIDs.toArray());
     }
 
+    /**
+     * @return a node with id and position, without tags
+     */
     @Override
     public TDNode getNode(long id) {
-        return this.nodes.get(id);
+        return this.nodes.getNode(id);
     }
 
     @Override
